@@ -34,6 +34,11 @@ hl.on("hyprland.start", function()
 end)
 
 -- A screen plugged in or removed: rebuild the bars so each new screen gets one sized to it
--- (waybar-launch waits 2 s for the change to settle and drops the repeated events)
-hl.on("monitor.added",   function() hl.exec_cmd("~/.local/bin/waybar-launch 2") end)
+-- (waybar-launch waits 2 s for the change to settle and drops the repeated events).
+-- awww only paints the screens it saw at login: a screen plugged in later stays black,
+-- so show the saved wallpaper again once the new screen has settled.
+hl.on("monitor.added", function()
+    hl.exec_cmd("~/.local/bin/waybar-launch 2")
+    hl.exec_cmd("sleep 2 && ~/.local/bin/wallpaper restore")
+end)
 hl.on("monitor.removed", function() hl.exec_cmd("~/.local/bin/waybar-launch 2") end)
