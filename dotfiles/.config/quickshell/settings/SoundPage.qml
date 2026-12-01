@@ -1,7 +1,10 @@
 // Sound: output and input volume (with mute), which device to use, the input level, and
 // the volume of each app that is playing to the output (PipeWire through Quickshell).
+// Monitor speakers (HDMI / DisplayPort outputs of the GPU) are named after the screen and
+// its place (left / right), and outputs with no screen plugged in are hidden.
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Services.Pipewire
 
 Page {
@@ -12,6 +15,9 @@ Page {
     readonly property var source: Pipewire.defaultAudioSource
     readonly property var nodes: Pipewire.nodes.values
     readonly property var sinks: nodes.filter(n => n.audio && n.isSink && !n.isStream)
+    // The outputs listed: without GPU outputs that have no screen on them (kept apart from
+    // sinks, which PwObjectTracker uses: filtering that one made a binding loop)
+    readonly property var shownSinks: sinks.filter(n => p.present(n))
     readonly property var sources: nodes.filter(n => n.audio && !n.isSink && !n.isStream
                                                  && (n.name || "").indexOf(".monitor") < 0)
     readonly property var apps: links.linkGroups.map(g => g.source).filter(n => n && n.audio && n.isStream)
@@ -19,9 +25,66 @@ Page {
     function label(n) {
         if (!n) return ""
         const pr = n.properties || {}
-        return n.isStream ? (pr["application.name"] || n.description || n.name)
-                          : (n.description || n.nickname || n.name)
+        if (n.isStream) return pr["application.name"] || n.description || n.name
+        const e = p.eldOf(n)
+        if (e) return e.monitor + " · " + p.place(e.type)
+        return n.description || n.nickname || n.name
     }
+
+    // What each GPU audio output is connected to, from the screens themselves (ELD in
+    // /proc/asound/cardC/eld#C.I: "C I type|name" per screen present), plus the screen
+    // names left to right. PipeWire's own names for these outputs go stale after a replug.
+    property var elds: ({})          // "card.index" -> { type, monitor }
+    property var screens: []         // Hyprland output names, left to right
+    property bool eldKnown: false
+    function eldKey(n) {             // HDMI3 output of card 0 -> "0.2"
+        const m = /HDMI(\d+)__sink/.exec(n ? n.name || "" : "")
+        if (!m) return ""
+        const pr = n.properties || {}
+        return pr["api.alsa.pcm.card"] + "." + (m[1] - 1)
+    }
+    function eldOf(n) { const k = p.eldKey(n); return k ? p.elds[k] || null : null }
+    // Hide a GPU output with no screen on it (keep everything when the ELD could not be read)
+    function present(n) { return !p.eldKnown || p.eldKey(n) === "" || p.eldOf(n) !== null }
+    // "HDMI-A-1 (left)": the screen on that kind of port, when there is only one such screen
+    function place(type) {
+        const prefix = type === "DisplayPort" ? "DP-" : "HDMI"
+        const hits = p.screens.filter(s => s.startsWith(prefix))
+        if (hits.length !== 1) return type
+        const i = p.screens.indexOf(hits[0]), last = p.screens.length - 1
+        const where = i === 0 ? "left" : i === last ? "right" : "middle"
+        return hits[0] + " (" + where + ")"
+    }
+    Process {
+        id: eldInfo
+        running: true
+        command: ["sh", "-c",
+            "for f in /proc/asound/card*/eld#*; do " +
+            "grep -qE '^monitor_present[[:space:]]+1' \"$f\" || continue; " +
+            "c=${f#/proc/asound/card}; c=${c%%/*}; i=${f##*.}; " +
+            "t=$(sed -n 's/^connection_type[[:space:]]*//p' \"$f\"); " +
+            "n=$(sed -n 's/^monitor_name[[:space:]]*//p' \"$f\"); " +
+            "printf 'E %s.%s %s|%s\\n' \"$c\" \"$i\" \"$t\" \"$n\"; done; " +
+            "printf 'S %s\\n' \"$(hyprctl monitors -j | jq -c '[.[] | {name, x}] | sort_by(.x) | map(.name)')\""]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const e = {}
+                for (const line of text.split("\n")) {
+                    if (line.startsWith("E ")) {
+                        const sp = line.indexOf(" ", 2), bar = line.indexOf("|")
+                        e[line.substring(2, sp)] = { type: line.substring(sp + 1, bar), monitor: line.substring(bar + 1) }
+                    } else if (line.startsWith("S ")) {
+                        try { p.screens = JSON.parse(line.substring(2)) } catch (err) {}
+                    }
+                }
+                p.elds = e
+                p.eldKnown = true
+            }
+        }
+    }
+    // Screens get plugged in and out while the page is open
+    Timer { interval: 3000; running: Pal.open; repeat: true; onTriggered: { eldInfo.running = false; eldInfo.running = true } }
+    onReopened: { eldInfo.running = false; eldInfo.running = true }
     function pct(n) { return n && n.audio ? Math.round(n.audio.volume * 100) + " %" : "" }
 
     // Audio properties are only live for tracked nodes
@@ -67,7 +130,7 @@ Page {
         title: "Output"
         VolumeRow { node: p.sink; title: "Volume"; subtitle: p.label(p.sink) }
         Repeater {
-            model: p.sinks
+            model: p.shownSinks
             SRow {
                 required property var modelData
                 readonly property bool active: p.sink !== null && modelData.id === p.sink.id

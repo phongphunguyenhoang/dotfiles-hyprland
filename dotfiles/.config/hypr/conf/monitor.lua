@@ -75,3 +75,63 @@ end)
 local function lid_check() hl.exec_cmd("sleep 2; ~/.local/bin/display-toggle lid-check") end
 hl.on("hyprland.start", lid_check)
 hl.on("config.reloaded", lid_check)
+
+-- Screen order, left to right, chosen in Settings > Displays (the ← → buttons): one monitor
+-- description per line (make, model and serial, so a screen keeps its place whatever port
+-- or cable it uses) in ~/.local/state/hypr/monitor-order. Screens not listed there go after
+-- the listed ones, in their current order. All screens sit side by side, tops aligned.
+-- The rules use the port name (eDP-1, HDMI-A-1, ...) like bin/display-toggle, so they add a
+-- position to its rules instead of competing with them.
+local order_file = (os.getenv("XDG_STATE_HOME") or (os.getenv("HOME") .. "/.local/state"))
+    .. "/hypr/monitor-order"
+
+local function read_order()
+    local rank, i = {}, 0
+    local f = io.open(order_file, "r")
+    if not f then return rank end
+    for line in f:lines() do
+        if line ~= "" and not rank[line] then i = i + 1; rank[line] = i end
+    end
+    f:close()
+    return rank
+end
+
+-- Global: Settings and bin/display-toggle call it with `hyprctl eval 'monitor_arrange()'`.
+-- at_load = true while this file loads (Hyprland --verify-config crashes on a timer there).
+function monitor_arrange(at_load)
+    local mons = {}
+    for _, m in ipairs(hl.get_monitors()) do
+        if m.is_mirror then return end   -- mirror mode (Fn+F7): positions do not matter
+        if m.enabled then table.insert(mons, m) end
+    end
+    local rank = read_order()
+    table.sort(mons, function(a, b)
+        local ra, rb = rank[a.description], rank[b.description]
+        if ra and rb then return ra < rb end
+        if ra or rb then return ra ~= nil end   -- listed screens first
+        return a.x < b.x
+    end)
+    local x = 0
+    for _, m in ipairs(mons) do
+        hl.monitor({ output = m.name, mode = "preferred", position = x .. "x0", scale = 1 })
+        x = x + math.floor(m.width / m.scale + 0.5)
+    end
+    -- Workspaces 6-10 follow the external screens from left to right (conf/workspaces.lua);
+    -- give the new positions a moment to apply first
+    if not at_load and workspaces_assign then
+        hl.timer(workspaces_assign, { timeout = 300, type = "oneshot" })
+    end
+end
+
+-- At load (start and every config reload) the rules must already carry the positions, or
+-- the catch-all rule above ("auto") would shuffle the screens for a moment
+monitor_arrange(true)
+
+-- A screen plugged in or removed: arrange again once it has settled
+local function arrange_later()
+    hl.timer(function()
+        if not display_toggle_busy() then monitor_arrange() end
+    end, { timeout = 1000, type = "oneshot" })
+end
+hl.on("monitor.added", arrange_later)
+hl.on("monitor.removed", arrange_later)

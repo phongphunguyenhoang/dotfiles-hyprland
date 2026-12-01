@@ -1,5 +1,6 @@
 // Displays: screen brightness, keyboard backlight, night light (hyprsunset), the screens in
-// use, and the external monitor mode (bin/display-toggle: mirror / extend / off).
+// use and their order left to right (hypr/conf/monitor.lua), and the external monitor mode
+// (bin/display-toggle: mirror / extend / off).
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -20,6 +21,20 @@ Page {
     function run(cmd) { Quickshell.execDetached(["sh", "-c", cmd]) }
     function refresh() { info.running = false; info.running = true }
 
+    // Swap screen i with its neighbour (dir -1 = left, +1 = right): save the new order (one
+    // monitor description per line, read by hypr/conf/monitor.lua) and arrange the screens
+    function moveScreen(i, dir) {
+        const order = p.monitors.map(m => m.description)
+        const j = i + dir
+        if (j < 0 || j >= order.length) return
+        const t = order[i]; order[i] = order[j]; order[j] = t
+        Quickshell.execDetached(["sh", "-c",
+            'f="${XDG_STATE_HOME:-$HOME/.local/state}/hypr/monitor-order"; mkdir -p "${f%/*}" && ' +
+            'printf "%s\\n" "$@" > "$f" && hyprctl eval "monitor_arrange()" >/dev/null', "sh"].concat(order))
+        moved.restart()
+    }
+    Timer { id: moved; interval: 800; onTriggered: p.refresh() }
+
     // Brightness is written while dragging: a short timer keeps it to ~20 writes a second
     property real wantBrightness: -1
     Timer {
@@ -36,7 +51,7 @@ Page {
             "k=$(brightnessctl -m -d '*kbd_backlight*' 2>/dev/null) && printf 'K %s %s\\n' \"$(echo \"$k\" | cut -d, -f3)\" \"$(echo \"$k\" | cut -d, -f5)\";" +
             "printf 'T %s\\n' \"$(hyprctl hyprsunset temperature 2>/dev/null)\";" +
             "printf 'S %s\\n' \"$(cat \"${XDG_RUNTIME_DIR:-/tmp}/display-toggle.state\" 2>/dev/null)\";" +
-            "printf 'M %s\\n' \"$(hyprctl monitors -j | jq -c '[.[] | {name, description, width, height, refreshRate, scale}]')\""]
+            "printf 'M %s\\n' \"$(hyprctl monitors -j | jq -c '[.[] | {name, description, width, height, refreshRate, scale, x}] | sort_by(.x)')\""]
         stdout: StdioCollector {
             onStreamFinished: {
                 for (const line of text.split("\n")) {
@@ -113,14 +128,32 @@ Page {
 
     Group {
         title: "Screens"
+        footer: p.monitors.length > 1 && p.mode !== "mirror"
+                ? "Left to right, as on your desk. ← → move a screen; it keeps its place after unplugging or a restart."
+                : ""
         Repeater {
             model: p.monitors
             SRow {
+                id: screenRow
                 required property var modelData
+                required property int index
+                readonly property bool canMove: p.monitors.length > 1 && p.mode !== "mirror"
                 icon: modelData.name.startsWith("eDP") ? "" : ""
                 title: modelData.name.startsWith("eDP") ? "Built-in display" : (modelData.description || modelData.name)
                 subtitle: modelData.width + " × " + modelData.height + " · " + Math.round(modelData.refreshRate)
                           + " Hz · scale " + (+modelData.scale).toFixed(2).replace(/\.?0+$/, "") + " · " + modelData.name
+                Btn {
+                    visible: screenRow.canMove
+                    text: "←"
+                    enabled: screenRow.index > 0
+                    onClicked: p.moveScreen(screenRow.index, -1)
+                }
+                Btn {
+                    visible: screenRow.canMove
+                    text: "→"
+                    enabled: screenRow.index < p.monitors.length - 1
+                    onClicked: p.moveScreen(screenRow.index, 1)
+                }
             }
         }
     }

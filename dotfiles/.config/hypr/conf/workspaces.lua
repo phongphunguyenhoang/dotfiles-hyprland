@@ -67,13 +67,17 @@ end
 -- Rules right away (screens already known at a config reload)
 assign(false)
 
+-- Global: conf/monitor.lua calls it after it rearranged the screens (Settings > Displays)
+function workspaces_assign() assign(true) end
+
 -- After a config reload (SUPER+CTRL+R also undoes a Fn+F7 mode): move what is misplaced
 hl.on("config.reloaded", function()
     if not display_toggle_busy() then assign(true) end
 end)
 
 -- A screen plugged in or removed (also each screen found at start): wait a moment for the
--- screen positions to settle, then share 6-10 out again and move what is misplaced.
+-- screen positions to settle (conf/monitor.lua arranges them after 1 s), then share 6-10
+-- out again and move what is misplaced.
 -- (No timer at load or in config.reloaded: Hyprland --verify-config crashes on that.)
 local function on_change()
     hl.timer(function()

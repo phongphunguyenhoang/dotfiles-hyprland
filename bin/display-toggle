@@ -77,6 +77,10 @@ workspaces_to() {   # $1 = output
     fi
 }
 
+# normal() puts screens at position "auto"; put them back in the order chosen in
+# Settings > Displays (conf/monitor.lua, which also shares out workspaces 6-10 again)
+arrange() { hyprctl eval 'if monitor_arrange then monitor_arrange() end' >/dev/null 2>&1 || true; }
+
 monitors=$(hyprctl monitors all -j)
 external=$(jq -r --arg p "$PANEL" '[.[] | select(.name != $p)][0].name // empty' <<<"$monitors")
 
@@ -205,6 +209,7 @@ case "$mode" in
         normal "$external"
         sleep 1
         workspaces_to "$external"
+        arrange
         notify "Extended display" "Laptop and $external are separate screens. Fn+F7: turn $external off"
         ;;
     docked)
@@ -237,6 +242,7 @@ case "$mode" in
             hyprctl dispatch "hl.dsp.workspace.move({ workspace = $i, monitor = \"$PANEL\" })" >/dev/null
         done
         workspaces_to "$external"
+        arrange
         [ -n "$keep" ] && hyprctl dispatch "hl.dsp.focus({ workspace = $keep })" >/dev/null
         "$HOME/.local/bin/wallpaper" restore >/dev/null 2>&1 || true
         notify "Laptop lid open" "Laptop and $external are separate screens again"
