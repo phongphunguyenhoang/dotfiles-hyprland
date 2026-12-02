@@ -1,5 +1,5 @@
 /*
- * Screenshot / recording toolbar (bin/capture-menu, SUPER+SHIFT+4 / SUPER+SHIFT+5):
+ * Screenshot / recording toolbar (bin/capture-menu, SUPER+CTRL+4 / SUPER+CTRL+5):
  * one row of buttons near the bottom of the screen, like the macOS capture toolbar.
  * Colors from colors.rasi.
  */
@@ -21,18 +21,23 @@ window {
     transparency:        "real";
     location:            south;
     anchor:              south;
-    y-offset:            60px;    /* rofi 2.x: positive moves up from the south edge (1.7 needed -60px) */
+    /* The gap to the bottom edge is transparent padding, not y-offset: rofi flipped the
+       sign of y-offset for south-anchored windows in 2.0 and back in 2.1.2, which pushed
+       the toolbar off the screen each time. The visible box is the mainbox. */
+    y-offset:            0;
+    padding:             0 0 60px 0;
     width:               820px;
-    border:              @border-w;
-    border-color:        @border;
-    border-radius:       @radius-lg;
-    background-color:    @bg;
+    border:              0;
+    background-color:    transparent;
 }
 
 mainbox {
     padding:             12px;
     spacing:             8px;
-    background-color:    transparent;
+    border:              @border-w;
+    border-color:        @border;
+    border-radius:       @radius-lg;
+    background-color:    @bg;
     children:            [ "message", "listview" ];
 }
 
