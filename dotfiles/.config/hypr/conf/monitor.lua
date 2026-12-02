@@ -76,39 +76,68 @@ local function lid_check() hl.exec_cmd("sleep 2; ~/.local/bin/display-toggle lid
 hl.on("hyprland.start", lid_check)
 hl.on("config.reloaded", lid_check)
 
--- Screen order, left to right, chosen in Settings > Displays (the ← → buttons): one monitor
--- description per line (make, model and serial, so a screen keeps its place whatever port
--- or cable it uses) in ~/.local/state/hypr/monitor-order. Screens not listed there go after
--- the listed ones, in their current order. All screens sit side by side, tops aligned.
+-- Screen order, left to right, chosen in Settings > Displays (the ← → buttons). Each setup
+-- (the set of screens plugged in: home desk, office, ...) has its own order: one line per
+-- setup in ~/.local/state/hypr/monitor-layouts, its screens' descriptions left to right,
+-- separated by tabs. A description is make, model and serial, so a screen keeps its place
+-- whatever port or cable it uses. The laptop screen behind a closed lid still counts as
+-- part of its setup, so docking and undocking keep the same order. A setup with no saved
+-- order keeps Hyprland's own placement. All screens sit side by side, tops aligned.
 -- The rules use the port name (eDP-1, HDMI-A-1, ...) like bin/display-toggle, so they add a
 -- position to its rules instead of competing with them.
-local order_file = (os.getenv("XDG_STATE_HOME") or (os.getenv("HOME") .. "/.local/state"))
-    .. "/hypr/monitor-order"
+local layouts_file = (os.getenv("XDG_STATE_HOME") or (os.getenv("HOME") .. "/.local/state"))
+    .. "/hypr/monitor-layouts"
 
-local function read_order()
-    local rank, i = {}, 0
-    local f = io.open(order_file, "r")
-    if not f then return rank end
+local function read_layouts()
+    local list = {}
+    local f = io.open(layouts_file, "r")
+    if not f then return list end
     for line in f:lines() do
-        if line ~= "" and not rank[line] then i = i + 1; rank[line] = i end
+        local l = {}
+        for d in line:gmatch("[^\t]+") do table.insert(l, d) end
+        if #l > 0 then table.insert(list, l) end
     end
     f:close()
-    return rank
+    return list
+end
+
+-- The saved setup the given screens belong to: the smallest one holding all of them
+-- (all of them plugged in, or some hidden such as the laptop screen behind the lid)
+local function find_layout(list, descs)
+    local best
+    for i, l in ipairs(list) do
+        local has = {}
+        for _, d in ipairs(l) do has[d] = true end
+        local all = true
+        for _, d in ipairs(descs) do if not has[d] then all = false end end
+        if all and (not best or #l < #list[best]) then best = i end
+    end
+    return best
+end
+
+local function enabled_monitors()
+    local mons = {}
+    for _, m in ipairs(hl.get_monitors()) do
+        if m.is_mirror then return nil end   -- mirror mode (Fn+F7): positions do not matter
+        if m.enabled then table.insert(mons, m) end
+    end
+    return mons
 end
 
 -- Global: Settings and bin/display-toggle call it with `hyprctl eval 'monitor_arrange()'`.
 -- at_load = true while this file loads (Hyprland --verify-config crashes on a timer there).
 function monitor_arrange(at_load)
-    local mons = {}
-    for _, m in ipairs(hl.get_monitors()) do
-        if m.is_mirror then return end   -- mirror mode (Fn+F7): positions do not matter
-        if m.enabled then table.insert(mons, m) end
-    end
-    local rank = read_order()
+    local mons = enabled_monitors()
+    if not mons then return end
+    local descs = {}
+    for _, m in ipairs(mons) do table.insert(descs, m.description) end
+    local list = read_layouts()
+    local i = find_layout(list, descs)
+    local rank = {}
+    if i then for r, d in ipairs(list[i]) do rank[d] = r end end
     table.sort(mons, function(a, b)
         local ra, rb = rank[a.description], rank[b.description]
         if ra and rb then return ra < rb end
-        if ra or rb then return ra ~= nil end   -- listed screens first
         return a.x < b.x
     end)
     local x = 0
@@ -121,6 +150,30 @@ function monitor_arrange(at_load)
     if not at_load and workspaces_assign then
         hl.timer(workspaces_assign, { timeout = 300, type = "oneshot" })
     end
+end
+
+-- Global: Settings saves a new left-to-right order of the screens shown now. In their saved
+-- setup they take the old slots in the new order, so hidden screens keep their place.
+function monitor_save_order(order)
+    local list = read_layouts()
+    local i = find_layout(list, order)
+    if i then
+        local shown, k, merged = {}, 0, {}
+        for _, d in ipairs(order) do shown[d] = true end
+        for _, d in ipairs(list[i]) do
+            if shown[d] then k = k + 1; table.insert(merged, order[k])
+            else table.insert(merged, d) end
+        end
+        list[i] = merged
+    else
+        table.insert(list, order)
+    end
+    os.execute("mkdir -p '" .. layouts_file:match("(.*)/") .. "'")
+    local f = io.open(layouts_file, "w")
+    if not f then return end
+    for _, l in ipairs(list) do f:write(table.concat(l, "\t"), "\n") end
+    f:close()
+    monitor_arrange()
 end
 
 -- At load (start and every config reload) the rules must already carry the positions, or
