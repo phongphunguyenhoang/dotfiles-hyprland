@@ -22,7 +22,9 @@ Page {
     function refresh() { info.running = false; info.running = true }
 
     // Swap screen i with its neighbour (dir -1 = left, +1 = right): save the new order (one
-    // monitor description per line, read by hypr/conf/monitor.lua) and arrange the screens
+    // monitor description per line, read by hypr/conf/monitor.lua) and arrange the screens.
+    // Screens not shown now (laptop with the lid closed, an unplugged monitor) keep their
+    // place in the saved order: the shown ones fill their old slots in the new order.
     function moveScreen(i, dir) {
         const order = p.monitors.map(m => m.description)
         const j = i + dir
@@ -30,7 +32,12 @@ Page {
         const t = order[i]; order[i] = order[j]; order[j] = t
         Quickshell.execDetached(["sh", "-c",
             'f="${XDG_STATE_HOME:-$HOME/.local/state}/hypr/monitor-order"; mkdir -p "${f%/*}" && ' +
-            'printf "%s\\n" "$@" > "$f" && hyprctl eval "monitor_arrange()" >/dev/null', "sh"].concat(order))
+            '{ cat "$f" 2>/dev/null; echo; } | awk -v new="$(printf "%s\\n" "$@")" \'' +
+            'BEGIN { n = split(new, a, "\\n"); for (i = 1; i <= n; i++) if (a[i] != "") s[a[i]] = 1 } ' +
+            '$0 == "" || seen[$0]++ { next } ' +
+            '$0 in s { print a[++k]; next } { print } ' +
+            'END { for (i = k + 1; i <= n; i++) if (a[i] != "") print a[i] }\' > "$f.new" && ' +
+            'mv "$f.new" "$f" && hyprctl eval "monitor_arrange()" >/dev/null', "sh"].concat(order))
         moved.restart()
     }
     Timer { id: moved; interval: 800; onTriggered: p.refresh() }

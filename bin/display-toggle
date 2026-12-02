@@ -224,6 +224,8 @@ case "$mode" in
             sleep 0.5
             hyprctl dispatch "hl.dsp.focus({ workspace = $panel_ws })" >/dev/null
         fi
+        # normal() put the external screen at "auto"; restore the saved left-to-right order
+        arrange
         # awww leaves a screen black when the outputs change this way; show the wallpaper again
         "$HOME/.local/bin/wallpaper" restore >/dev/null 2>&1 || true
         lid_inhibit
